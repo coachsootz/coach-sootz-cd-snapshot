@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+CORY_ID="38cc6c24-9749-4e18-ad93-d166b95544b3"
+VIGOROUS_ID="84a6a1a2-cf19-4776-97ed-6c0908a3c96f"
+SELF_ID="${YOUTUBE_WATCHER_CRON_ID:-}"
+ERRORS_FILE="/Users/openclaw/coach-sootz/knowledge-vault/operations/ERRORS.md"
+TODAY="$(date +%F)"
+NOW="$(date '+%Y-%m-%d %H:%M:%S %Z')"
+mkdir -p "$(dirname "$ERRORS_FILE")"
+touch "$ERRORS_FILE"
+
+is_enabled() {
+  local job_id="$1"
+  python3 - "$job_id" <<'PY'
+import json, sys
+job_id=sys.argv[1]
+with open('/Users/openclaw/.openclaw/cron/jobs.json') as f:
+    data=json.load(f)
+for j in data.get('jobs', data if isinstance(data, list) else []):
+    if j.get('id') == job_id:
+        print('true' if j.get('enabled') else 'false')
+        break
+else:
+    print('missing')
+PY
+}
+
+park_job() {
+  local job_id="$1" name="$2" selected="$3"
+  openclaw cron disable "$job_id" --expect-final --timeout 30000 >/dev/null
+  printf '\n## %s — %s auto-parked\n- Time: %s\n- Reason: 0 processed of %s selected after YouTube monitor run.\n- Cron job: %s\n' "$TODAY" "$name" "$NOW" "$selected" "$job_id" >> "$ERRORS_FILE"
+  printf '%s auto-parked %s — 0 processed of %s selected\n' "$name" "$TODAY" "$selected"
+}
+
+check_cory() {
+  local enabled selected processed latest
+  enabled="$(is_enabled "$CORY_ID")"
+  [[ "$enabled" == "true" ]] || { echo "Cory_Fit skip: enabled=$enabled"; return 0; }
+  latest="$(tail -n 1 /Users/openclaw/.openclaw/cron/runs/${CORY_ID}.jsonl 2>/dev/null || true)"
+  if [[ -z "$latest" ]]; then echo "Cory_Fit skip: no run log"; return 0; fi
+  read -r selected processed < <(python3 - <<'PY' <<<"$latest"
+import json, re, sys
+try:
+    obj=json.loads(sys.stdin.read())
+except Exception:
+    print('0 0'); raise SystemExit
+summary=obj.get('summary','') or ''
+selected=0; processed=0
+m=re.search(r'Selected this run:\s*(\d+)', summary)
+if m: selected=int(m.group(1))
+m=re.search(r'(?:Results:\s*)?(\d+)\s*/\s*(\d+)\s*processed', summary, re.I)
+if m:
+    processed=int(m.group(1)); selected=selected or int(m.group(2))
+print(selected, processed)
+PY
+)
+  if [[ "${selected:-0}" -gt 0 && "${processed:-0}" -eq 0 ]]; then
+    park_job "$CORY_ID" "Cory_Fit" "$selected"
+  else
+    echo "Cory_Fit ok: processed=${processed:-0}/${selected:-0}"
+  fi
+}
+
+check_vigorous() {
+  local enabled selected processed log
+  enabled="$(is_enabled "$VIGOROUS_ID")"
+  [[ "$enabled" == "true" ]] || { echo "Vigorous Steve skip: enabled=$enabled"; return 0; }
+  log="/Users/openclaw/coach-sootz/knowledge-vault/youtube-transcripts/Vigorous-Steve/logs/${TODAY}.log"
+  if [[ ! -s "$log" ]]; then echo "Vigorous Steve skip: no log for $TODAY"; return 0; fi
+  read -r selected processed < <(python3 - "$log" <<'PY'
+import json, sys
+p=sys.argv[1]
+text=open(p, errors='ignore').read().strip()
+if not text:
+    print('0 0'); raise SystemExit
+# Logs append pretty JSON objects. Decode all objects and use the latest.
+dec=json.JSONDecoder(); idx=0; objs=[]
+while idx < len(text):
+    while idx < len(text) and text[idx].isspace(): idx += 1
+    if idx >= len(text): break
+    obj, end = dec.raw_decode(text, idx)
+    objs.append(obj); idx = end
+obj=objs[-1] if objs else {}
+print(int(obj.get('selected_count') or 0), int(obj.get('processed_count') or 0))
+PY
+)
+  if [[ "${selected:-0}" -gt 0 && "${processed:-0}" -eq 0 ]]; then
+    park_job "$VIGOROUS_ID" "Vigorous Steve" "$selected"
+  else
+    echo "Vigorous Steve ok: processed=${processed:-0}/${selected:-0}"
+  fi
+}
+
+check_cory
+check_vigorous
+
+if [[ "$TODAY" == "2026-05-22" && -n "$SELF_ID" ]]; then
+  openclaw cron disable "$SELF_ID" --expect-final --timeout 30000 >/dev/null
+  echo "youtube-monitors-failure-watcher self-disabled after May 22 run: $SELF_ID"
+fi
