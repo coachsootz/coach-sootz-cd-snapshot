@@ -20,4 +20,4 @@ print(f"🌙 Nightly knowledge ingest — {date}\nFiles ingested: {d.get('files_
 PY
 )"
 [ -n "${MSG}" ] || exit 0
-/Users/openclaw/.npm-global/bin/openclaw message send --channel telegram --target 1624851816 --text "${MSG}" >/tmp/auto-ingest-morning-report.log 2>&1 || true
+/Users/openclaw/.npm-global/bin/openclaw message send --channel telegram --target TELEGRAM_TARGET_ID --text "${MSG}" >/tmp/auto-ingest-morning-report.log 2>&1 || true

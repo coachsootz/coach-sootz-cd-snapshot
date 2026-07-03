@@ -9,7 +9,7 @@ const { connect } = req("@lancedb/lancedb");
 const q = process.argv.slice(2).join(" ") || "how to structure a content funnel";
 
 async function embed(t) {
-  const r = await fetch("http://localhost:11434/api/embeddings", {
+  const r = await fetch("LOCAL_EMBEDDING_ENDPOINT", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ model: "nomic-embed-text", prompt: t })
